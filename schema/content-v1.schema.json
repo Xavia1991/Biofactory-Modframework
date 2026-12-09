@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Biofactory Modframework content",
+  "type": "object",
+  "properties": {
+    "products": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/product"
+      }
+    },
+    "recipes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/recipe"
+      }
+    },
+    "techs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/tech"
+      }
+    },
+    "organs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/organ"
+      }
+    },
+    "recipeExtensions": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9][a-z0-9._-]*:)?[a-z0-9][a-z0-9._-]*$"
+    },
+    "text": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "en"
+          ],
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "ingredients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "item",
+          "amount"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/$defs/key"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "product": {
+      "type": "object",
+      "required": [
+        "name",
+        "sprite",
+        "producer",
+        "requiresTech",
+        "durationSeconds"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "sprite": {
+          "type": "string"
+        },
+        "producer": {
+          "$ref": "#/$defs/key"
+        },
+        "requiresTech": {
+          "$ref": "#/$defs/key"
+        },
+        "inputs": {
+          "$ref": "#/$defs/ingredients"
+        },
+        "outputAmount": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "durationSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "itemId": {
+          "type": "integer"
+        },
+        "recipeId": {
+          "type": "integer"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "replacesItem": {
+          "$ref": "#/$defs/key"
+        },
+        "replacesRecipe": {
+          "$ref": "#/$defs/key"
+        }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "required": [
+        "durationSeconds"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "requiresTech": {
+          "$ref": "#/$defs/key"
+        },
+        "producer": {
+          "$ref": "#/$defs/key"
+        },
+        "inputs": {
+          "$ref": "#/$defs/ingredients"
+        },
+        "outputs": {
+          "$ref": "#/$defs/ingredients"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "inBuildMenu": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "replaces": {
+          "$ref": "#/$defs/key"
+        }
+      }
+    },
+    "tech": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "sprite": {
+          "type": "string"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        },
+        "researchRecipe": {
+          "$ref": "#/$defs/key"
+        },
+        "researchInputs": {
+          "$ref": "#/$defs/ingredients"
+        },
+        "researchDurationSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "previousId": {
+          "type": "integer"
+        },
+        "replaces": {
+          "$ref": "#/$defs/key"
+        }
+      }
+    },
+    "organ": {
+      "type": "object",
+      "required": [
+        "name",
+        "sprite",
+        "template"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "sprite": {
+          "type": "string"
+        },
+        "template": {
+          "$ref": "#/$defs/key"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "inputs": {
+          "$ref": "#/$defs/ingredients"
+        },
+        "requiresTech": {
+          "$ref": "#/$defs/key"
+        },
+        "itemId": {
+          "type": "integer"
+        },
+        "recipeId": {
+          "type": "integer"
+        },
+        "replacesItem": {
+          "$ref": "#/$defs/key"
+        },
+        "replacesRecipe": {
+          "$ref": "#/$defs/key"
+        }
+      }
+    },
+    "extension": {
+      "type": "object",
+      "required": [
+        "recipe"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "requiresTech"
+          ]
+        },
+        {
+          "required": [
+            "additionalProducer"
+          ]
+        }
+      ],
+      "properties": {
+        "recipe": {
+          "$ref": "#/$defs/key"
+        },
+        "requiresTech": {
+          "$ref": "#/$defs/key"
+        },
+        "additionalProducer": {
+          "$ref": "#/$defs/key"
+        }
+      }
+    }
+  }
+}

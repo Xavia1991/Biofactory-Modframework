@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GamePath Condition="'$(GamePath)' == ''">$(BiofactoryGamePath)</GamePath>
+    <GameManaged>$(GamePath)/Biofactory_Data/Managed</GameManaged>
+    <BepInExCorePath Condition="'$(BepInExCorePath)' == ''">$(GamePath)/BepInEx/core</BepInExCorePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Biofactory.Modframework.Core/Biofactory.Modframework.Core.csproj" />
+    <Reference Include="$(GameManaged)/Biofactory.*.dll" Private="false" />
+    <Reference Include="$(GameManaged)/UnityEngine.*Module.dll" Private="false" />
+    <Reference Include="$(GameManaged)/UnityEngine.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Entities.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Collections.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Mathematics.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Transforms.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Addressables.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Localization.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.ResourceManager.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)/BepInEx.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)/0Harmony.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckLocalReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(GameManaged)/Biofactory.Simulation.dll')" Text="Set GamePath to the Biofactory Playtest installation." />
+    <Error Condition="!Exists('$(BepInExCorePath)/BepInEx.dll')" Text="Set BepInExCorePath to the installed BepInEx 5 core directory." />
+  </Target>
+</Project>

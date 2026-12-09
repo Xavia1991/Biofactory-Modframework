@@ -1,0 +1,17 @@
+{
+  "products": {
+    "binding-gel": {
+      "name": {
+        "en": "Binding Gel",
+        "de": "Bindegel"
+      },
+      "description": "A component for construction recipes.",
+      "sprite": "binding-gel.png",
+      "producer": "vanilla:compactor",
+      "requiresTech": "vanilla:id.2006269125",
+      "inputs": [{ "item": "vanilla:algae", "amount": 2 }],
+      "outputAmount": 1,
+      "durationSeconds": 4
+    }
+  }
+}

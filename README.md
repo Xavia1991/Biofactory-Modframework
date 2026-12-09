@@ -1,6 +1,6 @@
 # Biofactory Modframework
 
-Biofactory Modframework will be a BepInEx plugin for the Biofactory Playtest on Windows. It will provide a shared registry for game content, a JSON format for content packs, and an in-game screen for managing participating mods. This repository starts with the implementation plan. The framework is pending implementation.
+Biofactory Modframework will be a BepInEx plugin for the Biofactory Playtest on Windows. It will provide a shared registry for game content, a JSON format for content packs, and an in-game screen for managing participating mods. See the [build and authoring guide](AUTHORING.md) to create a package and try the example product. See the [implementation notes](IMPLEMENTATION-NOTES.md) for runtime verification and deferred design questions.
 
 ## 1. Build the registry and migrate Nerve Line
 
