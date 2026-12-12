@@ -33,6 +33,7 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     internal ModsScreen Screen { get; private set; } = null!;
     internal bool InWorld => worldScene.HasValue;
     internal ModTestRunner Tests { get; private set; } = null!;
+    internal ExternalPluginManager BepInExPlugins { get; } = new();
 
     internal World? ReadyWorld
     {
@@ -84,9 +85,15 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
 
     internal IEnumerable<string> ActiveModIds => mods.Where(IsActive).Select(mod => mod.Manifest.Id);
 
-    internal IEnumerable<PluginInfo> ExternalPlugins => Chainloader.PluginInfos.Values.Where(plugin =>
-        plugin.Metadata.GUID != ModFramework.PluginId &&
-        mods.All(mod => mod.Manifest.Id != plugin.Metadata.GUID));
+    internal IEnumerable<PluginInfo> ExternalPlugins => Chainloader.PluginInfos.Values.Where(IsExternal);
+    internal IEnumerable<PluginInfo> InstalledExternalPlugins => BepInExPlugins.Installed.Where(IsExternal);
+
+    private bool IsExternal(PluginInfo plugin)
+    {
+        var id = plugin.Metadata.GUID;
+        return !string.Equals(id, ModFramework.PluginId, StringComparison.OrdinalIgnoreCase) &&
+            mods.All(mod => !string.Equals(mod.Manifest.Id, id, StringComparison.OrdinalIgnoreCase));
+    }
 
     internal void SetEnabled(string modId, bool enabled)
     {

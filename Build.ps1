@@ -16,6 +16,9 @@ $BepInExCorePath = (Resolve-Path -LiteralPath $BepInExCorePath).Path
 $project = Join-Path $PSScriptRoot 'src/Biofactory.Modframework/Biofactory.Modframework.csproj'
 dotnet build $project --configuration Release "-p:GamePath=$GamePath" "-p:BepInExCorePath=$BepInExCorePath"
 if ($LASTEXITCODE -ne 0) { throw 'Framework build failed.' }
+$startupProject = Join-Path $PSScriptRoot 'src/Biofactory.Modframework.Startup/Biofactory.Modframework.Startup.csproj'
+dotnet build $startupProject --configuration Release "-p:GamePath=$GamePath" "-p:BepInExCorePath=$BepInExCorePath"
+if ($LASTEXITCODE -ne 0) { throw 'Framework startup patcher build failed.' }
 if (-not $Package) { return }
 
 $props = [xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Directory.Build.props') -Raw)
@@ -26,12 +29,14 @@ $temporaryZip = "$zip.$([Guid]::NewGuid().ToString('N')).tmp"
 $build = Join-Path (Split-Path $project) 'bin/Release/netstandard2.1'
 
 try {
+    $startupBuild = Join-Path (Split-Path $startupProject) 'bin/Release/netstandard2.1'
     $archive = [System.IO.Compression.ZipFile]::Open($temporaryZip, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
         $pluginFolder = 'BepInEx/plugins/BiofactoryModframework'
         $files = [ordered]@{
             "$pluginFolder/Biofactory.Modframework.dll" = Join-Path $build 'Biofactory.Modframework.dll'
             "$pluginFolder/Biofactory.Modframework.Core.dll" = Join-Path $build 'Biofactory.Modframework.Core.dll'
+            'BepInEx/patchers/Biofactory.Modframework.Startup.dll' = Join-Path $startupBuild 'Biofactory.Modframework.Startup.dll'
             'README.md' = Join-Path $PSScriptRoot 'README.md'
             'AUTHORING.md' = Join-Path $PSScriptRoot 'AUTHORING.md'
         }

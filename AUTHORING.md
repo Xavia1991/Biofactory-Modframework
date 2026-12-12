@@ -33,3 +33,11 @@ mod.RegisterTest("Binding Gel is registered", test =>
 Tests require a loaded world by default. Pass `requiresWorld: false` for a test that can run at the title screen. For a test with several steps, register a function returning `IEnumerator` and use `yield return null` to wait for the next update. Keep each step short. The timeout uses real time and is checked between steps. Resume the game if a check depends on the simulation ticking.
 
 Use read-only assertions for checks intended to run in a player's current world. For tests that create temporary state, use a test world and release that state in the iterator's `finally` block. The framework disposes the iterator when a test ends, fails, times out, or is cancelled.
+
+## Manage standalone BepInEx plugins
+
+Open **Mods** and find the **BepInEx plugins** section. Change a checkbox to enable or disable that plugin on the next launch. Restart Biofactory to apply the change. BepInEx also skips a plugin whose hard dependency is disabled. The screen lists those dependency relationships.
+
+The framework includes a startup patcher in `BepInEx/patchers`. Install that folder along with the framework plugin folder. The patcher reads `BepInEx/config/biofactory.modframework.disabled-plugins.txt` before BepInEx resolves dependencies. It filters by plugin ID, so plugins sharing one DLL can be managed separately. The DLLs stay in their original folders. To clear all startup overrides manually, exit Biofactory and remove the settings file.
+
+Framework-registered mods retain their own lifecycle toggles. BepInEx preloader patchers run before the normal plugin controls apply.

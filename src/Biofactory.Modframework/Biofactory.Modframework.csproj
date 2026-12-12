@@ -5,6 +5,7 @@
     <BepInExCorePath Condition="'$(BepInExCorePath)' == ''">$(GamePath)/BepInEx/core</BepInExCorePath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/ExternalPluginPreferences.cs" Link="ExternalPluginPreferences.cs" />
     <ProjectReference Include="../Biofactory.Modframework.Core/Biofactory.Modframework.Core.csproj" />
     <Reference Include="$(GameManaged)/Biofactory.*.dll" Private="false" />
     <Reference Include="$(GameManaged)/UnityEngine.*Module.dll" Private="false" />

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GamePath Condition="'$(GamePath)' == ''">$(BiofactoryGamePath)</GamePath>
+    <BepInExCorePath Condition="'$(BepInExCorePath)' == ''">$(GamePath)/BepInEx/core</BepInExCorePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/ExternalPluginPreferences.cs" Link="ExternalPluginPreferences.cs" />
+    <Reference Include="$(BepInExCorePath)/BepInEx.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)/0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)/Mono.Cecil.dll" Private="false" />
+  </ItemGroup>
+</Project>

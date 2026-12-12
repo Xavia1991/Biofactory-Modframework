@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BepInEx;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -74,11 +75,75 @@ internal sealed class ModsScreen
             AddDiagnostics(row, plugin.Diagnostics.Where(diagnostic => diagnostic.ModId == id));
             scroll.Add(row);
         }
-        foreach (var mod in plugin.ExternalPlugins.OrderBy(mod => mod.Metadata.Name))
-            scroll.Add(new Label($"{mod.Metadata.Name} {mod.Metadata.Version} · Externally managed"));
+        AddExternalPlugins(scroll);
         var registered = plugin.Mods.Select(mod => mod.Manifest.Id).ToHashSet(StringComparer.Ordinal);
         AddDiagnostics(scroll, plugin.Diagnostics.Where(diagnostic => !registered.Contains(diagnostic.ModId)));
     }
+
+    private void AddExternalPlugins(VisualElement root)
+    {
+        var external = plugin.InstalledExternalPlugins.OrderBy(mod => mod.Metadata.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        if (external.Length == 0)
+            return;
+
+        var manager = plugin.BepInExPlugins;
+        var heading = new Label("BepInEx plugins");
+        heading.style.unityFontStyleAndWeight = FontStyle.Bold;
+        root.Add(heading);
+        if (!manager.CanControl)
+            root.Add(new Label("Restart controls require the framework startup patcher."));
+
+        foreach (var mod in external)
+        {
+            var id = mod.Metadata.GUID;
+            var row = new VisualElement();
+            row.style.marginBottom = 8;
+            var status = new Label();
+            var toggle = new Toggle($"{mod.Metadata.Name} {mod.Metadata.Version}")
+            {
+                name = $"bepinex-plugin-{id}",
+                value = manager.CanControl ? manager.IsEnabledForRestart(id) : manager.IsLoaded(id)
+            };
+            toggle.SetEnabled(manager.CanControl);
+            toggle.RegisterValueChangedCallback(change =>
+            {
+                var error = manager.SetEnabledForRestart(id, change.newValue);
+                if (error != null)
+                {
+                    toggle.SetValueWithoutNotify(manager.IsEnabledForRestart(id));
+                    plugin.Report(new ModDiagnostic(id, DiagnosticSeverity.Warning, error));
+                }
+                RefreshStatus(error);
+            });
+            row.Add(toggle);
+            row.Add(status);
+            var dependencies = mod.Dependencies.Where(IsHardDependency).Select(dependency => dependency.DependencyGUID).ToArray();
+            if (dependencies.Length > 0)
+                row.Add(new Label($"Requires {string.Join(", ", dependencies)}"));
+            var dependents = manager.Installed.Where(candidate =>
+                candidate.Dependencies.Any(dependency => IsHardDependency(dependency) &&
+                    string.Equals(dependency.DependencyGUID, id, StringComparison.OrdinalIgnoreCase)))
+                .Select(candidate => candidate.Metadata.Name).ToArray();
+            if (dependents.Length > 0)
+                row.Add(new Label($"Required by {string.Join(", ", dependents)}"));
+            root.Add(row);
+            RefreshStatus(null);
+
+            void RefreshStatus(string? error)
+            {
+                var disabledAtLaunch = manager.WasDisabledAtLaunch(id);
+                var state = manager.IsLoaded(id) ? "Active" : disabledAtLaunch ? "Disabled" : "Inactive";
+                var enabledForRestart = manager.IsEnabledForRestart(id);
+                if (manager.CanControl && enabledForRestart == disabledAtLaunch)
+                    state += enabledForRestart ? " · Enable on restart" : " · Disable on restart";
+                status.text = error == null ? $"{id} · {state}" : $"{id} · {state}\n{error}";
+                status.style.whiteSpace = WhiteSpace.Normal;
+            }
+        }
+    }
+
+    private static bool IsHardDependency(BepInDependency dependency) =>
+        (dependency.Flags & BepInDependency.DependencyFlags.HardDependency) != 0;
 
     private static void AddDiagnostics(VisualElement root, IEnumerable<ModDiagnostic> diagnostics)
     {
@@ -188,7 +253,12 @@ internal sealed class ModsScreen
         var mods = new ScrollView();
         mods.style.flexGrow = 1;
         foreach (var id in missing)
-            mods.Add(new Label($"{id} · {(plugin.IsInstalled(id) ? "Disabled" : "Missing")}"));
+        {
+            var state = plugin.IsInstalled(id) ? "Disabled" :
+                plugin.BepInExPlugins.WasDisabledAtLaunch(id) && plugin.BepInExPlugins.IsKnown(id) ? "Disabled at startup" :
+                plugin.BepInExPlugins.IsKnown(id) ? "Inactive" : "Missing";
+            mods.Add(new Label($"{id} · {state}"));
+        }
         panel.Add(mods);
         panel.Add(new Button(() => { Close(); proceed(); }) { text = "Continue loading" });
         if (enable != null)

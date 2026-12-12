@@ -210,8 +210,8 @@ public sealed class ModRegistration
 
 public static class ModFramework
 {
-    public const string PluginId = "biofactory.modframework";
-    public const string VersionString = "0.1.2";
+    public const string PluginId = ExternalPluginPreferences.FrameworkId;
+    public const string VersionString = "0.1.3";
 
     public static void RegisterMod(ModManifest manifest, Action<ModRegistration> register)
     {

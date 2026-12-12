@@ -23,7 +23,7 @@ Biofactory Modframework will be a BepInEx plugin for the Biofactory Playtest on 
 
 ## 3. Add the Mods screen and save warnings
 
-- Add a Mods screen to the title menu and pause menu. Show version, dependencies, active state, pending changes, and diagnostics. Show standalone BepInEx plugins as externally managed.
+- Add a Mods screen to the title menu and pause menu. Show version, dependencies, active state, pending changes, and diagnostics. Show standalone BepInEx plugins with restart-time controls.
 - Save the player's selection immediately and apply it before the next world opens. Leave the active world on its current mod set. Allow immediate toggles for behavior with an explicit activation and cleanup lifecycle.
 - Record active mod IDs when saving. Before opening a save, warn about missing or disabled mods and let the player continue or go back. Offer to enable installed requirements when straightforward. Keep saves without mod metadata loadable. Mod authors own compatibility after their content is removed or updated.
 
