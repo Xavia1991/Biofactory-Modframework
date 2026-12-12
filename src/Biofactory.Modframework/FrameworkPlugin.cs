@@ -21,6 +21,7 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     private readonly List<ModDiagnostic> diagnostics = new();
     private readonly HashSet<string> disabled = new(StringComparer.Ordinal);
     private readonly HashSet<ModRegistration> activeBehavior = new();
+    private readonly List<(ModRegistration Mod, string Name, Action<bool> Activate)> activeOptionalBehavior = new();
     private readonly HashSet<ModRegistration> liveBehavior = new();
     private ConfigEntry<string> disabledConfig = null!;
     private Harmony? harmony;
@@ -31,11 +32,34 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     internal IReadOnlyList<ModDiagnostic> Diagnostics => diagnostics;
     internal ModsScreen Screen { get; private set; } = null!;
     internal bool InWorld => worldScene.HasValue;
+    internal ModTestRunner Tests { get; private set; } = null!;
+
+    internal World? ReadyWorld
+    {
+        get
+        {
+            var world = World.DefaultGameObjectInjectionWorld;
+            return InWorld && world is { IsCreated: true } &&
+                world.GetExistingSystemManaged<SaveAndLoadSystem>()?.IsWorldLoaded == true ? world : null;
+        }
+    }
+
+    internal string? TestRestriction(ModRegistration mod, ModTest test)
+    {
+        if (!IsInstalled(mod.Manifest.Id))
+            return "The mod ID is ambiguous.";
+        if (test.RequiresWorld && ReadyWorld == null)
+            return "Open a world to run this test.";
+        if (InWorld ? !IsActive(mod) : !IsEnabled(mod.Manifest.Id))
+            return "The mod is inactive.";
+        return null;
+    }
 
     private void Awake()
     {
         Instance = this;
         Screen = new ModsScreen(this);
+        Tests = new ModTestRunner(this, Logger);
         disabledConfig = Config.Bind("Mods", "Disabled", "", "Comma-separated IDs of disabled mods.");
         disabled.UnionWith(disabledConfig.Value.Split(',').Where(ContentKeys.IsPart));
         harmony = new Harmony(ModFramework.PluginId);
@@ -45,6 +69,8 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     }
 
     private void Start() => RefreshLiveBehavior();
+
+    private void Update() => Tests.Tick();
 
     internal void AddMod(ModRegistration mod) => mods.Add(mod);
 
@@ -141,6 +167,14 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
                     break;
                 DeactivateWorldBehavior();
             }
+
+            foreach (var id in Game.Result!.ActiveModIds)
+            {
+                var mod = mods.Single(entry => entry.Manifest.Id == id);
+                foreach (var feature in mod.OptionalWorldBehaviors)
+                    if (ChangeBehavior(mod, feature.Value, true, feature.Key))
+                        activeOptionalBehavior.Add((mod, feature.Key, feature.Value));
+            }
             RefreshLiveBehavior();
         }
         catch (Exception exception)
@@ -153,6 +187,7 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
 
     private void EndWorld()
     {
+        Tests.Cancel("The world is changing.");
         Screen.Close();
         DeactivateWorldBehavior();
         Game.Dispose();
@@ -162,12 +197,18 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
 
     private void DeactivateWorldBehavior()
     {
+        for (var index = activeOptionalBehavior.Count - 1; index >= 0; index--)
+        {
+            var feature = activeOptionalBehavior[index];
+            ChangeBehavior(feature.Mod, feature.Activate, false, feature.Name);
+        }
+        activeOptionalBehavior.Clear();
         foreach (var mod in activeBehavior.Reverse().ToArray())
             ChangeBehavior(mod, mod.ActivateWorldBehavior!, false);
         activeBehavior.Clear();
     }
 
-    private bool ChangeBehavior(ModRegistration mod, Action<bool> change, bool enabled)
+    private bool ChangeBehavior(ModRegistration mod, Action<bool> change, bool enabled, string? optionalName = null)
     {
         try
         {
@@ -176,14 +217,16 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
         }
         catch (Exception exception)
         {
-            Report(new ModDiagnostic(mod.Manifest.Id, DiagnosticSeverity.Error,
-                $"Could not {(enabled ? "activate" : "deactivate")} mod behavior: {exception}"));
+            var subject = optionalName == null ? "mod behavior" : $"optional feature '{optionalName}'";
+            var severity = optionalName == null ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
+            Report(new ModDiagnostic(mod.Manifest.Id, severity,
+                $"Could not {(enabled ? "activate" : "deactivate")} {subject}: {exception}"));
             if (enabled)
             {
                 try { change(false); }
                 catch (Exception cleanup)
                 {
-                    Report(new ModDiagnostic(mod.Manifest.Id, DiagnosticSeverity.Error, $"Activation cleanup failed: {cleanup}"));
+                    Report(new ModDiagnostic(mod.Manifest.Id, severity, $"Activation cleanup for {subject} failed: {cleanup}"));
                 }
             }
             return false;
@@ -217,6 +260,7 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        Tests.Cancel("The game is closing.");
         SceneManager.sceneUnloaded -= SceneUnloaded;
         DeactivateWorldBehavior();
         Game.Dispose();

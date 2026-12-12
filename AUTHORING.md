@@ -16,4 +16,20 @@ The vanilla catalog is populated when the first world opens. It provides copyabl
 
 C# plugins load after `biofactory.modframework` by declaring a BepInEx dependency. Call `ModFramework.RegisterMod` from the plugin's `Awake`. Use `ActivateWorldBehavior` to install or dispose world-scoped behavior. A behavior-only mod can use `ActivateLiveBehavior` for immediate toggles.
 
+Use `RegisterOptionalWorldBehavior` for an independently removable world feature, such as a UI enhancement. The framework attempts it after required world behavior starts. If activation throws, the framework calls its cleanup with `false`, records a warning, and keeps the mod active. Cleanup must handle partial activation.
+
 Copy the `.modframework.json` companion file when transferring a save if you want to preserve its mod requirements warning.
+
+## In-game tests
+
+Register tests when declaring a C# mod. Players run them from **Mods → Tests** and can reopen the panel to see results. The framework logs outcomes in BepInEx and cancels pending tests when the world changes.
+
+```csharp
+mod.RegisterTest("Binding Gel is registered", test =>
+    test.Check(ModFramework.FindRecipe("example.organworks:binding-gel") != null,
+        "Binding Gel is missing from the recipe registry."));
+```
+
+Tests require a loaded world by default. Pass `requiresWorld: false` for a test that can run at the title screen. For a test with several steps, register a function returning `IEnumerator` and use `yield return null` to wait for the next update. Keep each step short. The timeout uses real time and is checked between steps. Resume the game if a check depends on the simulation ticking.
+
+Use read-only assertions for checks intended to run in a player's current world. For tests that create temporary state, use a test world and release that state in the iterator's `finally` block. The framework disposes the iterator when a test ends, fails, times out, or is cancelled.

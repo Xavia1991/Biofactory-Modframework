@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Biofactory.Simulation;
@@ -119,14 +120,46 @@ public sealed class RecipeExtension
 public sealed class ModRegistration
 {
     private readonly List<ContentDefinition> definitions = new();
+    private readonly List<ModTest> tests = new();
+    private readonly Dictionary<string, Action<bool>> optionalWorldBehaviors = new(StringComparer.Ordinal);
 
     internal ModRegistration(ModManifest manifest) => Manifest = manifest;
 
     public ModManifest Manifest { get; }
     internal ModContent Content => new(Manifest, definitions);
+    internal IReadOnlyList<ModTest> Tests => tests;
+
+    public void RegisterTest(string name, Action<ModTestContext> test, bool requiresWorld = true, float timeoutSeconds = 15)
+    {
+        if (test == null)
+            throw new ArgumentNullException(nameof(test));
+        RegisterTest(name, Run, requiresWorld, timeoutSeconds);
+
+        IEnumerator Run(ModTestContext context)
+        {
+            test(context);
+            yield break;
+        }
+    }
+
+    public void RegisterTest(string name, Func<ModTestContext, IEnumerator> test, bool requiresWorld = true, float timeoutSeconds = 15)
+    {
+        if (tests.Any(registered => registered.Name == name))
+            throw new ArgumentException($"A test named '{name}' is already registered.", nameof(name));
+        tests.Add(new ModTest(name, test, requiresWorld, timeoutSeconds));
+    }
 
     public Action<bool>? ActivateLiveBehavior { get; set; }
     public Action<bool>? ActivateWorldBehavior { get; set; }
+
+    internal IReadOnlyDictionary<string, Action<bool>> OptionalWorldBehaviors => optionalWorldBehaviors;
+
+    public void RegisterOptionalWorldBehavior(string name, Action<bool> activate)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Optional behavior requires a diagnostic name.", nameof(name));
+        optionalWorldBehaviors.Add(name, activate ?? throw new ArgumentNullException(nameof(activate)));
+    }
 
     public ContentDefinition RegisterItem(string key, ItemDefinition definition) => Add(ContentKind.Item, key, definition);
     public ContentDefinition RegisterRecipe(string key, RecipeDefinition definition) => Add(ContentKind.Recipe, key, definition);
@@ -165,7 +198,7 @@ public sealed class ModRegistration
         Add(ContentKind.Organ, key, definition.Template, source: source);
     }
 
-    internal bool LiveOnly => definitions.Count == 0 && ActivateLiveBehavior != null;
+    internal bool LiveOnly => definitions.Count == 0 && optionalWorldBehaviors.Count == 0 && ActivateWorldBehavior == null && ActivateLiveBehavior != null;
 
     internal ContentDefinition Add(ContentKind kind, string key, object data, int? id = null, string? replaces = null, string? source = null)
     {
@@ -178,7 +211,7 @@ public sealed class ModRegistration
 public static class ModFramework
 {
     public const string PluginId = "biofactory.modframework";
-    public const string VersionString = "0.1.0";
+    public const string VersionString = "0.1.2";
 
     public static void RegisterMod(ModManifest manifest, Action<ModRegistration> register)
     {
