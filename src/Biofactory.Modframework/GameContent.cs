@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using Biofactory.Simulation;
 using HarmonyLib;
 using UnityEngine;
@@ -53,16 +52,14 @@ internal sealed class GameContent : IDisposable
         snapshot?.Find(kind, key) is { } entry && assets.TryGetValue(entry.Id, out var asset) ? asset : null;
 
     internal void Apply(DataRegistryManager manager, TechTree tree, ItemToModuleSystem modules,
-        IEnumerable<ModContent> mods, ISet<string> disabled, Version version, Action<ModDiagnostic> report)
+        IEnumerable<ModContent> mods, ISet<string> excluded, Version version, Action<ModDiagnostic> report)
     {
         Dispose();
         var vanilla = new VanillaCatalog(manager, tree);
         Catalog = vanilla.Entries().ToArray();
-        var excluded = new HashSet<string>(disabled, StringComparer.Ordinal);
         while (true)
         {
-            var result = ContentRegistry.Resolve(Catalog, mods, excluded, version,
-                (active, entry) => Validate(active, entry, modules));
+            var result = ContentValidator.Resolve(Catalog, ContentRegistry.Plan(mods, excluded, version), modules);
             snapshot = result.Snapshot;
             foreach (var diagnostic in result.Diagnostics)
                 report(diagnostic);
@@ -81,7 +78,7 @@ internal sealed class GameContent : IDisposable
                 Dispose();
                 if (!excluded.Add(exception.ModId))
                     throw;
-                report(new ModDiagnostic(exception.ModId, DiagnosticSeverity.Error, exception.Message));
+                report(new ModDiagnostic(exception.ModId, DiagnosticSeverity.Error, exception.Message, "content-load"));
             }
             catch
             {
@@ -89,98 +86,6 @@ internal sealed class GameContent : IDisposable
                 throw;
             }
         }
-    }
-
-    private static string? Validate(RegistrySnapshot active, RegisteredContent entry, ItemToModuleSystem modules)
-    {
-        RegisteredContent? Reference(ContentKind kind, string key) => active.Find(kind, ContentKeys.Qualify(entry.Owner, key));
-        var world = modules.World;
-        bool CraftingProducer(string key)
-        {
-            var producer = Reference(ContentKind.Item, key);
-            var againstTemplate = Reference(ContentKind.Organ, key);
-            if (againstTemplate?.Data is string templateKey)
-                producer = active.Find(ContentKind.Item, ContentKeys.Qualify(againstTemplate.Owner, templateKey));
-            var prefabs = producer == null ? null : ItemToModuleSystem.GetModulesFromItem(producer.Id);
-            return prefabs != null && prefabs.Count > 0 && prefabs.Where(prefab => prefab != Unity.Entities.Entity.Null)
-                .Any() && prefabs.Where(prefab => prefab != Unity.Entities.Entity.Null)
-                .All(prefab => world.EntityManager.HasComponent<CraftingComponent>(prefab) &&
-                    world.EntityManager.HasBuffer<OutputSlot>(prefab));
-        }
-        switch (entry.Data)
-        {
-            case ItemDefinition item:
-                var identifier = item.Identifier ?? entry.Address.Key;
-                if (Encoding.UTF8.GetByteCount(identifier) > 61 || identifier.Length == 0)
-                    return "identifier must contain between 1 and 61 UTF-8 bytes.";
-                if (active.Entries.Any(other => other.Address.Kind == ContentKind.Item && other.Id != entry.Id &&
-                    string.Equals(ItemIdentifier(other), identifier, StringComparison.Ordinal)))
-                    return $"identifier '{identifier}' belongs to another item ID.";
-                if (item.CraftingRecipe != null && Reference(ContentKind.Recipe, item.CraftingRecipe) == null)
-                    return $"crafting recipe '{item.CraftingRecipe}' is unavailable.";
-                return null;
-            case RecipeDefinition recipe:
-                if (recipe.Outputs.Count == 0 && (recipe.Producer != null || recipe.InBuildMenu))
-                    return "a production or build recipe needs an output.";
-                if (recipe.Tech != null && Reference(ContentKind.Tech, recipe.Tech) == null)
-                    return $"requiresTech '{recipe.Tech}' is unavailable.";
-                foreach (var ingredient in recipe.Inputs.Concat(recipe.Outputs))
-                {
-                    if (ingredient.Amount <= 0 || ResolveIngredient(active, entry.Owner, ingredient) == null)
-                        return $"ingredient '{ingredient.Item}' must resolve to an item with a positive amount.";
-                }
-                if (recipe.Producer == null)
-                    return null;
-                if (float.IsNaN(recipe.Duration) || float.IsInfinity(recipe.Duration) || recipe.Duration <= 0)
-                    return "durationSeconds must be positive and finite.";
-                if (!CraftingProducer(recipe.Producer))
-                    return $"producer '{recipe.Producer}' must have crafting prefabs with output slots.";
-                if (recipe.Outputs.Count != 1)
-                    return "a production recipe currently supports one output.";
-                return null;
-            case RecipeExtension extension:
-                if (Reference(ContentKind.Recipe, extension.Recipe) == null)
-                    return $"recipe '{extension.Recipe}' is unavailable.";
-                if (extension.RequiresTech == null && extension.AdditionalProducer == null)
-                    return "specify a tech or producer to extend this recipe.";
-                if (extension.RequiresTech != null && Reference(ContentKind.Tech, extension.RequiresTech) == null)
-                    return $"tech '{extension.RequiresTech}' is unavailable.";
-                if (extension.AdditionalProducer != null && !CraftingProducer(extension.AdditionalProducer))
-                    return $"producer '{extension.AdditionalProducer}' must have crafting prefabs with output slots.";
-                return null;
-            case TechDefinition tech:
-                if (tech.Amount <= 0 || tech.Prerequisites.Any(key => Reference(ContentKind.Tech, key) == null))
-                    return "tech needs a positive amount and resolvable prerequisites.";
-                if (tech.ResearchRecipe != null && Reference(ContentKind.Recipe, tech.ResearchRecipe) == null)
-                    return $"research recipe '{tech.ResearchRecipe}' is unavailable.";
-                return null;
-            case string template when entry.Address.Kind == ContentKind.Organ:
-                var target = Reference(ContentKind.Item, template);
-                if (target == null || target.Data is not Item || ItemToModuleSystem.GetModulesFromItem(target.Id) is not { Count: > 0 })
-                    return $"template '{template}' needs existing vanilla module prefabs.";
-                return null;
-            default:
-                return "unsupported content definition.";
-        }
-    }
-
-    private static string ItemIdentifier(RegisteredContent item) => item.Data switch
-    {
-        Item vanilla => vanilla.GetIdentifier(),
-        ItemDefinition definition => definition.Identifier ?? item.Address.Key,
-        _ => item.Address.Key
-    };
-
-    private static int? ResolveIngredient(RegistrySnapshot active, string owner, IngredientDefinition ingredient)
-    {
-        if (ingredient.TemplateRecipeId is int templateId)
-        {
-            if (active.Find(ContentKind.Recipe, templateId)?.Data is Recipe template &&
-                ingredient.TemplateInputIndex >= 0 && ingredient.TemplateInputIndex < template.input.Count)
-                return template.input[ingredient.TemplateInputIndex].item.GetID();
-            return null;
-        }
-        return active.Find(ContentKind.Item, ContentKeys.Qualify(owner, ingredient.Item))?.Id;
     }
 
     private void Prepare(RegistrySnapshot active, VanillaCatalog vanilla)
@@ -202,6 +107,8 @@ internal sealed class GameContent : IDisposable
                         break;
                     case ItemDefinition definition:
                         items.Add(entry.Id, MakeItem(entry, definition, vanilla));
+                        if (definition.OrganTemplate is { } template)
+                            organTemplates.Add(entry.Id, Id(entry, ContentKind.Item, template));
                         if (definition.ManagedOnly)
                             managedOnlyItems.Add(entry.Id);
                         break;
@@ -212,9 +119,6 @@ internal sealed class GameContent : IDisposable
                     case TechDefinition definition:
                         techs.Add(entry.Id, MakeTech(entry, definition));
                         techDefinitions.Add(entry.Id, definition);
-                        break;
-                    case string template when entry.Address.Kind == ContentKind.Organ:
-                        organTemplates.Add(Id(entry, ContentKind.Item, entry.Address.Key), Id(entry, ContentKind.Item, template));
                         break;
                 }
             }
@@ -385,7 +289,7 @@ internal sealed class GameContent : IDisposable
 
         List<Ingredient> Ingredients(IEnumerable<IngredientDefinition> list) => list.Select(ingredient => new Ingredient
         {
-            item = items[ResolveIngredient(snapshot!, entry.Owner, ingredient)!.Value],
+            item = items[ContentValidator.ResolveIngredient(snapshot!, entry.Owner, ingredient)!.Value],
             amount = ingredient.Amount
         }).ToList();
     }

@@ -1,5 +1,13 @@
 # Implementation notes
 
+## 0.2.0 regression checks
+
+Run `dotnet run --project tests/Biofactory.Modframework.Tests -c Release` for registry tests. The dependency plan runs independently of game assets. A title preview validates mod references and defers unresolved vanilla references. The world session resolves each batch again with the vanilla catalog and ECS prefabs. Only the world resolution publishes content.
+
+The test plugin in `tests/WorldRegression` intentionally registers invalid mods and moves a vanilla recipe. Use a disposable game copy and a test map. Build with `dotnet build tests/WorldRegression -c Release "-p:GamePath=<game-folder>"`, then add only `WorldRegression.dll` to the test copy's plugins alongside the framework. Open a test map, then reload it. Look for the title preflight, first world and world regression PASS messages from the plugin in the BepInEx log. The release ZIP excludes the test plugin.
+
+The isolated run verified organ replacement aliases and prefab creation, rejection of cyclic research and managed-only production, failed activation and dependent exclusion, and live behavior depending on a vanilla recipe replacement. On reload, the old Compactor lost the moved recipe and both the new producer and explicit additional producer offered it. The existing integration run also passed with Nervennetz 0.1.26 and the startup patcher omitted.
+
 ## Verified on the Biofactory Playtest
 
 The framework and Nervennetz built with zero warnings. Their logic checks passed. An isolated game copy ran under Unity 6000.1.10f1 and BepInEx 5.4.23.6.

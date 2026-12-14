@@ -52,10 +52,27 @@ internal sealed class EcsContent : IDisposable
 
         foreach (var template in templates)
             ClonePrefabs(template.Key, template.Value);
-        foreach (var group in definitions.Keys.Select(id => recipes[id]).Where(recipe => recipe.moduleProducingThisRecipe != null)
+        var assignments = definitions.Keys.Select(id => recipes[id]).Where(recipe => recipe.moduleProducingThisRecipe != null)
             .Select(recipe => (Producer: recipe.moduleProducingThisRecipe.GetID(), Recipe: recipe.GetID()))
-            .Concat(additionalProducers).GroupBy(pair => pair.Producer))
-            AddCraftingRecipes(group.Key, group.Select(pair => pair.Recipe));
+            .Concat(additionalProducers).ToLookup(pair => pair.Producer, pair => pair.Recipe);
+        if (definitions.Count == 0 && assignments.Count == 0)
+            return;
+
+        // The old producer may have no additions. Visit its prefab too, including shared variants.
+        var wanted = new Dictionary<Entity, List<int>>();
+        foreach (var pair in modules.ItemToPrefabMap)
+        {
+            foreach (var prefab in pair.Value)
+            {
+                if (prefab == Entity.Null || !Manager.HasComponent<CraftingComponent>(prefab))
+                    continue;
+                if (!wanted.TryGetValue(prefab, out var ids))
+                    wanted.Add(prefab, ids = new List<int>());
+                ids.AddRange(assignments[pair.Key]);
+            }
+        }
+        foreach (var pair in wanted)
+            ReconcileRecipes(pair.Key, pair.Value);
     }
 
     private BlobAssetReference<DataRegistryBlob> BuildRegistry()
@@ -164,43 +181,38 @@ internal sealed class EcsContent : IDisposable
             Manager.AddComponent<Prefab>(entity);
     }
 
-    private void AddCraftingRecipes(int producer, IEnumerable<int> additions)
+    private void ReconcileRecipes(Entity prefab, List<int> additions)
     {
-        var added = additions.ToArray();
-        foreach (var prefab in ItemToModuleSystem.GetModulesFromItem(producer))
+        var component = Manager.GetComponentData<CraftingComponent>(prefab);
+        var original = new List<int>();
+        if (component.AvailableRecipes.IsCreated)
         {
-            if (prefab == Entity.Null)
-                continue;
-            var component = Manager.GetComponentData<CraftingComponent>(prefab);
-            var ids = new HashSet<int>();
-            var ordered = new List<int>();
-            if (component.AvailableRecipes.IsCreated)
-            {
-                ref var source = ref component.AvailableRecipes.Value.RecipeIDs;
-                for (var index = 0; index < source.Length; index++)
-                    if (ids.Add(source[index]))
-                        ordered.Add(source[index]);
-            }
-            foreach (var id in added)
-                if (ids.Add(id))
-                    ordered.Add(id);
+            ref var source = ref component.AvailableRecipes.Value.RecipeIDs;
+            for (var index = 0; index < source.Length; index++)
+                original.Add(source[index]);
+        }
+        if (additions.Count == 0 && !original.Any(definitions.ContainsKey))
+            return;
+        var ordered = original.Where(id => !definitions.ContainsKey(id) || additions.Contains(id))
+            .Concat(additions).Distinct().ToArray();
+        if (original.SequenceEqual(ordered))
+            return;
 
-            originalCrafting.Add(prefab, component);
-            var builder = new BlobBuilder(Allocator.Temp);
-            try
-            {
-                ref var root = ref builder.ConstructRoot<RecipeBlobAsset>();
-                var array = builder.Allocate(ref root.RecipeIDs, ordered.Count);
-                for (var index = 0; index < ordered.Count; index++)
-                    array[index] = ordered[index];
-                component.AvailableRecipes = builder.CreateBlobAssetReference<RecipeBlobAsset>(Allocator.Persistent);
-                craftingBlobs.Add(component.AvailableRecipes);
-                Manager.SetComponentData(prefab, component);
-            }
-            finally
-            {
-                builder.Dispose();
-            }
+        originalCrafting.Add(prefab, component);
+        var builder = new BlobBuilder(Allocator.Temp);
+        try
+        {
+            ref var root = ref builder.ConstructRoot<RecipeBlobAsset>();
+            var array = builder.Allocate(ref root.RecipeIDs, ordered.Length);
+            for (var index = 0; index < ordered.Length; index++)
+                array[index] = ordered[index];
+            component.AvailableRecipes = builder.CreateBlobAssetReference<RecipeBlobAsset>(Allocator.Persistent);
+            craftingBlobs.Add(component.AvailableRecipes);
+            Manager.SetComponentData(prefab, component);
+        }
+        finally
+        {
+            builder.Dispose();
         }
     }
 

@@ -47,6 +47,7 @@ internal sealed class ModsScreen
         var scroll = new ScrollView();
         scroll.style.flexGrow = 1;
         panel.Add(scroll);
+        var issues = plugin.AvailabilityIssues();
         foreach (var mod in plugin.Mods.OrderBy(mod => mod.Manifest.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var id = mod.Manifest.Id;
@@ -62,7 +63,9 @@ internal sealed class ModsScreen
             var active = plugin.IsActive(mod);
             var desired = plugin.IsEnabled(id);
             var state = active ? "Active" : "Inactive";
-            if (active != desired)
+            if (desired && issues.TryGetValue(id, out var reason))
+                state += $" · Unavailable next world · {reason}";
+            else if (active != desired)
                 state += plugin.InWorld ? desired ? " · Enable next world" : " · Disable next world"
                     : desired ? " · Enabled for next world" : " · Disabled";
             row.Add(new Label($"{id} · {state}"));
@@ -149,7 +152,7 @@ internal sealed class ModsScreen
     {
         foreach (var diagnostic in diagnostics)
         {
-            var label = new Label($"{diagnostic.Severity} · {diagnostic}");
+            var label = new Label($"{diagnostic.Severity} · {diagnostic.Code} · {diagnostic}");
             label.style.whiteSpace = WhiteSpace.Normal;
             root.Add(label);
         }
@@ -245,7 +248,7 @@ internal sealed class ModsScreen
         Refresh();
     }
 
-    internal bool ConfirmMissing(IReadOnlyList<string> missing, Action proceed, Action? enable)
+    internal bool ConfirmMissing(IReadOnlyList<string> missing, IReadOnlyDictionary<string, string> issues, Action proceed, Action? enable)
     {
         if (!host.TryGetTarget(out var root) || root.panel == null)
             return false;
@@ -254,7 +257,7 @@ internal sealed class ModsScreen
         mods.style.flexGrow = 1;
         foreach (var id in missing)
         {
-            var state = plugin.IsInstalled(id) ? "Disabled" :
+            var state = issues.TryGetValue(id, out var reason) ? reason :
                 plugin.BepInExPlugins.WasDisabledAtLaunch(id) && plugin.BepInExPlugins.IsKnown(id) ? "Disabled at startup" :
                 plugin.BepInExPlugins.IsKnown(id) ? "Inactive" : "Missing";
             mods.Add(new Label($"{id} · {state}"));

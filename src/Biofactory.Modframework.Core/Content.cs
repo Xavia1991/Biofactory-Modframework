@@ -112,6 +112,19 @@ public sealed class ModManifest
     public Version? MinFrameworkVersion { get; set; }
     public Version? MaxFrameworkVersionExclusive { get; set; }
     public IReadOnlyList<string> Dependencies { get; }
+    private readonly Dictionary<string, (Version? Min, Version? MaxExclusive)> ranges = new(StringComparer.Ordinal);
+
+    public void RequireVersion(string dependency, Version? minimum = null, Version? maximumExclusive = null)
+    {
+        if (!Dependencies.Contains(dependency))
+            throw new ArgumentException($"'{dependency}' must be listed in dependencies.");
+        if (minimum != null && maximumExclusive != null && minimum >= maximumExclusive)
+            throw new ArgumentException($"Empty version range for '{dependency}'.");
+        ranges[dependency] = (minimum, maximumExclusive);
+    }
+
+    internal bool Accepts(string id, Version version) => !ranges.TryGetValue(id, out var range) ||
+        (range.Min == null || version >= range.Min) && (range.MaxExclusive == null || version < range.MaxExclusive);
 }
 
 public sealed class ContentDefinition
@@ -156,13 +169,18 @@ public enum DiagnosticSeverity
 public sealed class ModDiagnostic
 {
     public ModDiagnostic(string modId, DiagnosticSeverity severity, string message)
+        : this(modId, severity, message, "general") { }
+
+    public ModDiagnostic(string modId, DiagnosticSeverity severity, string message, string code)
     {
+        Code = code;
         ModId = modId;
         Severity = severity;
         Message = message;
     }
 
     public string ModId { get; }
+    public string Code { get; }
     public DiagnosticSeverity Severity { get; }
     public string Message { get; }
     public override string ToString() => $"[{ModId}] {Message}";

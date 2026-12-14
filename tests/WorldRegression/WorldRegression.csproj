@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GameManaged>$(GamePath)/Biofactory_Data/Managed</GameManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Biofactory.Modframework/Biofactory.Modframework.csproj" />
+    <Reference Include="$(GameManaged)/Biofactory.*.dll" Private="false" />
+    <Reference Include="$(GameManaged)/UnityEngine.*Module.dll" Private="false" />
+    <Reference Include="$(GameManaged)/UnityEngine.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Entities.dll" Private="false" />
+    <Reference Include="$(GameManaged)/Unity.Collections.dll" Private="false" />
+    <Reference Include="$(GamePath)/BepInEx/core/BepInEx.dll" Private="false" />
+  </ItemGroup>
+</Project>

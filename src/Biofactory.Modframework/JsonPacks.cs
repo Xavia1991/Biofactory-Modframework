@@ -34,6 +34,13 @@ internal static class JsonPacks
                     MinFrameworkVersion = OptionalVersion(manifest, "minFrameworkVersion"),
                     MaxFrameworkVersionExclusive = OptionalVersion(manifest, "maxFrameworkVersionExclusive")
                 });
+                if (manifest["dependencyVersions"] is { } ranges)
+                    foreach (var dependency in RequireObject(ranges).Properties())
+                    {
+                        var range = RequireObject(dependency.Value);
+                        registration.Manifest.RequireVersion(dependency.Name,
+                            OptionalVersion(range, "min"), OptionalVersion(range, "maxExclusive"));
+                    }
                 var directory = Path.GetDirectoryName(manifestPath)!;
                 foreach (var file in Strings(manifest, "content"))
                 {

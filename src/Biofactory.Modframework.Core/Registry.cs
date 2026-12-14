@@ -41,6 +41,8 @@ public sealed class RegistrySnapshot
         entries[(entry.Address.Kind, entry.Id)] = entry;
     }
 
+    internal void Alias(ContentAddress address, int id) => keys[address] = id;
+
     internal RegistrySnapshot Copy()
     {
         var copy = new RegistrySnapshot();
@@ -89,6 +91,9 @@ public static class ContentRegistry
     public static RegistryResult Resolve(IEnumerable<RegisteredContent> vanilla, IEnumerable<ModContent> mods,
         ISet<string> disabled, Version frameworkVersion,
         Func<RegistrySnapshot, RegisteredContent, string?>? validate = null)
+        => Resolve(vanilla, Plan(mods, disabled, frameworkVersion), validate);
+
+    public static ModPlan Plan(IEnumerable<ModContent> mods, ISet<string> disabled, Version frameworkVersion)
     {
         var diagnostics = new List<ModDiagnostic>();
         var candidates = new SortedDictionary<string, ModContent>(StringComparer.Ordinal);
@@ -97,7 +102,7 @@ public static class ContentRegistry
             if (group.Count() == 1)
                 candidates.Add(group.Key, group.Single());
             else
-                diagnostics.Add(new ModDiagnostic(group.Key, DiagnosticSeverity.Error, "More than one mod uses this ID."));
+                diagnostics.Add(new ModDiagnostic(group.Key, DiagnosticSeverity.Error, "More than one mod uses this ID.", "duplicate-id"));
         }
 
         var order = new List<ModContent>();
@@ -112,7 +117,7 @@ public static class ContentRegistry
                 return false;
             if (!visiting.Add(id))
             {
-                diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, "Dependency cycle."));
+                diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, "Dependency cycle.", "dependency-cycle"));
                 return false;
             }
 
@@ -120,14 +125,21 @@ public static class ContentRegistry
             var compatible = (manifest.MinFrameworkVersion == null || frameworkVersion >= manifest.MinFrameworkVersion) &&
                 (manifest.MaxFrameworkVersionExclusive == null || frameworkVersion < manifest.MaxFrameworkVersionExclusive);
             if (!compatible)
-                diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, $"Framework {frameworkVersion} is outside the supported version range."));
+                diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, $"Framework {frameworkVersion} is outside the supported version range.", "framework-version"));
             if (compatible)
             {
                 foreach (var dependency in manifest.Dependencies.OrderBy(value => value, StringComparer.Ordinal))
                 {
                     if (Visit(dependency))
-                        continue;
-                    diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, $"Dependency '{dependency}' is unavailable."));
+                    {
+                        var version = candidates[dependency].Manifest.Version;
+                        if (manifest.Accepts(dependency, version))
+                            continue;
+                        diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error,
+                            $"Dependency '{dependency}' version {version} is outside the supported range.", "dependency-version"));
+                    }
+                    else
+                        diagnostics.Add(new ModDiagnostic(id, DiagnosticSeverity.Error, $"Dependency '{dependency}' is unavailable.", "dependency-unavailable"));
                     compatible = false;
                 }
             }
@@ -141,7 +153,25 @@ public static class ContentRegistry
 
         foreach (var id in candidates.Keys)
             Visit(id);
+        return new ModPlan(order.AsReadOnly(), diagnostics.AsReadOnly());
+    }
 
+    public static RegistryResult Resolve(IEnumerable<RegisteredContent> vanilla, ModPlan plan,
+        Func<RegistrySnapshot, RegisteredContent, string?>? validate = null,
+        Func<RegistrySnapshot, string?>? validateGraph = null)
+        => ResolveBatches(vanilla, plan, validate, validateGraph, false);
+
+    // At the title screen vanilla targets are unavailable. Keep aliases for cross-mod
+    // validation, but never publish these provisional IDs or use them in a save.
+    public static IReadOnlyList<ModDiagnostic> Preview(ModPlan plan, Func<RegistrySnapshot, string?> validateGraph)
+        => ResolveBatches(Array.Empty<RegisteredContent>(), plan, null, validateGraph, true).Diagnostics;
+
+    private static RegistryResult ResolveBatches(IEnumerable<RegisteredContent> vanilla, ModPlan plan,
+        Func<RegistrySnapshot, RegisteredContent, string?>? validate,
+        Func<RegistrySnapshot, string?>? validateGraph, bool preview)
+    {
+        var order = plan.Ordered;
+        var diagnostics = plan.Diagnostics.ToList();
         var snapshot = new RegistrySnapshot();
         foreach (var entry in vanilla)
             snapshot.Set(entry);
@@ -151,7 +181,7 @@ public static class ContentRegistry
             var owner = mod.Manifest.Id;
             if (mod.Manifest.Dependencies.Any(dependency => !active.Contains(dependency)))
             {
-                diagnostics.Add(new ModDiagnostic(owner, DiagnosticSeverity.Error, "A dependency failed content validation."));
+                diagnostics.Add(new ModDiagnostic(owner, DiagnosticSeverity.Error, "A dependency failed content validation.", "dependency-invalid"));
                 continue;
             }
 
@@ -170,11 +200,12 @@ public static class ContentRegistry
                     RegisteredContent? target = null;
                     if (definition.Replaces != null)
                     {
-                        target = trial.Find(definition.Kind, ContentKeys.Qualify(owner, definition.Replaces));
-                        if (target == null)
+                        var key = ContentKeys.Qualify(owner, definition.Replaces);
+                        target = trial.Find(definition.Kind, key);
+                        if (target == null && !(preview && key.StartsWith("vanilla:", StringComparison.Ordinal)))
                             throw Invalid(definition.Source, $"Replacement target '{definition.Replaces}' is unavailable.");
-                        if (definition.NumericId is int explicitId && explicitId != target.Id ||
-                            definition.PreviousNumericId is int previousId && previousId != target.Id)
+                        if (target != null && (definition.NumericId is int explicitId && explicitId != target.Id ||
+                            definition.PreviousNumericId is int previousId && previousId != target.Id))
                             throw Invalid(definition.Source, $"Replacement target '{definition.Replaces}' already uses ID {target.Id}.");
                     }
                     if (definition.NumericId is int current && definition.PreviousNumericId is int previous && current != previous)
@@ -186,10 +217,13 @@ public static class ContentRegistry
                     if (replaced != null)
                     {
                         var severity = target == null ? DiagnosticSeverity.Warning : DiagnosticSeverity.Info;
-                        local.Add(new ModDiagnostic(owner, severity, $"{address} replaces {replaced.Address} (ID {id})."));
+                        local.Add(new ModDiagnostic(owner, severity, $"{address} replaces {replaced.Address} (ID {id}).",
+                            target == null ? "implicit-override" : "declared-override"));
                     }
                     var entry = new RegisteredContent(address, id, definition.Data, definition.Source);
                     trial.Set(entry);
+                    if (preview && target == null && definition.Replaces != null)
+                        trial.Alias(new ContentAddress(definition.Kind, definition.Replaces), id);
                     staged[(definition.Kind, id)] = entry;
                 }
 
@@ -202,10 +236,12 @@ public static class ContentRegistry
                             throw Invalid(entry.Source, $"{entry.Address}: {error}");
                     }
                 }
+                if (staged.Count > 0 && validateGraph?.Invoke(trial) is { } problem)
+                    throw Invalid(null, problem);
             }
             catch (ArgumentException error)
             {
-                diagnostics.Add(new ModDiagnostic(owner, DiagnosticSeverity.Error, error.Message));
+                diagnostics.Add(new ModDiagnostic(owner, DiagnosticSeverity.Error, error.Message, "invalid-content"));
                 continue;
             }
 
@@ -219,4 +255,16 @@ public static class ContentRegistry
 
     private static ArgumentException Invalid(string? source, string message) =>
         new(source == null ? message : $"{source}: {message}");
+}
+
+public sealed class ModPlan
+{
+    internal ModPlan(IReadOnlyList<ModContent> ordered, IReadOnlyList<ModDiagnostic> diagnostics)
+    {
+        Ordered = ordered;
+        Diagnostics = diagnostics;
+    }
+
+    public IReadOnlyList<ModContent> Ordered { get; }
+    public IReadOnlyList<ModDiagnostic> Diagnostics { get; }
 }

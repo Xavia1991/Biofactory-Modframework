@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Biofactory.Simulation;
+using Unity.Entities;
 using UnityEngine;
 
 namespace Biofactory.Modframework;
@@ -41,6 +42,7 @@ public sealed class ItemDefinition
     public ItemCategory? Category { get; set; }
     public ItemSubCategory? Subcategory { get; set; }
     public bool ManagedOnly { get; set; }
+    internal string? OrganTemplate { get; set; }
     internal bool OwnsTexture { get; set; }
 }
 
@@ -117,6 +119,8 @@ public sealed class RecipeExtension
     public string? AdditionalProducer { get; set; }
 }
 
+public enum ActivationMode { Live, World }
+
 public sealed class ModRegistration
 {
     private readonly List<ContentDefinition> definitions = new();
@@ -151,6 +155,20 @@ public sealed class ModRegistration
 
     public Action<bool>? ActivateLiveBehavior { get; set; }
     public Action<bool>? ActivateWorldBehavior { get; set; }
+
+    public void RegisterBehavior(ActivationMode mode, Action<bool> activate)
+    {
+        if (activate == null)
+            throw new ArgumentNullException(nameof(activate));
+        if (ActivateLiveBehavior != null || ActivateWorldBehavior != null)
+            throw new InvalidOperationException("The mod already registered its primary behavior.");
+        switch (mode)
+        {
+            case ActivationMode.Live: ActivateLiveBehavior = activate; break;
+            case ActivationMode.World: ActivateWorldBehavior = activate; break;
+            default: throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+    }
 
     internal IReadOnlyDictionary<string, Action<bool>> OptionalWorldBehaviors => optionalWorldBehaviors;
 
@@ -195,7 +213,7 @@ public sealed class ModRegistration
         definition.Recipe.Outputs = new[] { new IngredientDefinition(key, 1) };
         Add(ContentKind.Item, key, definition.Item, definition.ItemId, definition.ReplacesItem, source);
         Add(ContentKind.Recipe, key, definition.Recipe, definition.RecipeId, definition.ReplacesRecipe, source);
-        Add(ContentKind.Organ, key, definition.Template, source: source);
+        definition.Item.OrganTemplate = definition.Template;
     }
 
     internal bool LiveOnly => definitions.Count == 0 && optionalWorldBehaviors.Count == 0 && ActivateWorldBehavior == null && ActivateLiveBehavior != null;
@@ -211,12 +229,35 @@ public sealed class ModRegistration
 public static class ModFramework
 {
     public const string PluginId = ExternalPluginPreferences.FrameworkId;
-    public const string VersionString = "0.1.3";
+    public const string VersionString = "0.2.0";
+
+    public static event Action<World>? WorldReady;
+    public static event Action? WorldClosing;
+
+    internal static void NotifyWorldReady(World world) => Notify(WorldReady, callback => callback(world));
+    internal static void NotifyWorldClosing() => Notify(WorldClosing, callback => callback());
+
+    private static void Notify<T>(T? handlers, Action<T> invoke) where T : Delegate
+    {
+        if (handlers == null)
+            return;
+        foreach (T handler in handlers.GetInvocationList())
+        {
+            try { invoke(handler); }
+            catch (Exception error)
+            {
+                FrameworkPlugin.Instance.Report(new ModDiagnostic(PluginId, DiagnosticSeverity.Warning,
+                    $"World event handler {handler.Method} failed: {error}", "world-event"));
+            }
+        }
+    }
 
     public static void RegisterMod(ModManifest manifest, Action<ModRegistration> register)
     {
         var registration = new ModRegistration(manifest);
         register(registration);
+        if (registration.ActivateLiveBehavior != null && !registration.LiveOnly)
+            throw new ArgumentException("Live behavior requires a behavior-only mod without world features.");
         FrameworkPlugin.Instance.AddMod(registration);
     }
 

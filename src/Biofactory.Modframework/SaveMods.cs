@@ -39,7 +39,7 @@ internal static class SaveMods
         }
     }
 
-    internal static string[] Missing(string path, FrameworkPlugin plugin)
+    internal static string[] Requirements(string path, FrameworkPlugin plugin)
     {
         var sidecar = path + Extension;
         if (!File.Exists(sidecar))
@@ -48,8 +48,7 @@ internal static class SaveMods
         {
             var available = plugin.ExternalPlugins.Select(mod => mod.Metadata.GUID).ToHashSet(StringComparer.Ordinal);
             return (JsonConvert.DeserializeObject<string[]>(File.ReadAllText(sidecar)) ?? Array.Empty<string>())
-                .Where(id => !string.IsNullOrWhiteSpace(id) && !available.Contains(id) &&
-                    (!plugin.IsInstalled(id) || !plugin.IsEnabled(id)))
+                .Where(id => !string.IsNullOrWhiteSpace(id) && !available.Contains(id))
                 .Distinct(StringComparer.Ordinal).ToArray();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -81,17 +80,23 @@ internal static class MissingSaveModsPatch
 
     private static bool Prefix(SaveAndLoadSystem __instance, SaveFile save)
     {
-        if (confirmed)
-            return true;
         var plugin = FrameworkPlugin.Instance;
-        var missing = SaveMods.Missing(save.ToPath(), plugin);
-        if (missing.Length == 0)
+        var required = SaveMods.Requirements(save.ToPath(), plugin);
+        if (required.Length == 0)
+        {
+            plugin.PendingSaveMods = Array.Empty<string>();
+            return true;
+        }
+        var issues = plugin.AvailabilityIssues();
+        var missing = required.Where(id => !plugin.IsInstalled(id) || issues.ContainsKey(id)).ToArray();
+        plugin.PendingSaveMods = required.Except(missing, StringComparer.Ordinal).ToArray();
+        if (confirmed || missing.Length == 0)
             return true;
 
         plugin.Report(new ModDiagnostic(ModFramework.PluginId, DiagnosticSeverity.Warning,
-            $"Save '{save.SaveName}' used unavailable mods: {string.Join(", ", missing)}."));
+            $"Save '{save.SaveName}' used unavailable mods: {string.Join(", ", missing)}.", "save-unavailable"));
 
-        var disabled = missing.Where(plugin.IsInstalled).ToArray();
+        var disabled = missing.Where(id => plugin.IsInstalled(id) && !plugin.IsEnabled(id)).ToArray();
         Action? enable = null;
         if (disabled.Length > 0)
         {
@@ -103,11 +108,14 @@ internal static class MissingSaveModsPatch
             };
         }
 
-        return !plugin.Screen.ConfirmMissing(missing, () =>
+        var prompted = plugin.Screen.ConfirmMissing(missing, issues, () =>
         {
             confirmed = true;
             try { __instance.LoadSave(save); }
             finally { confirmed = false; }
         }, enable);
+        if (prompted)
+            plugin.PendingSaveMods = Array.Empty<string>();
+        return !prompted;
     }
 }

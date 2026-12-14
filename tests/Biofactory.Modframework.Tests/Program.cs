@@ -54,6 +54,32 @@ Assert(ContentRegistry.GenerateId(new ContentAddress(ContentKind.Recipe, "exampl
 Assert(ContentRegistry.GenerateId(new ContentAddress(ContentKind.Item, "example.base:gel")) !=
     ContentRegistry.GenerateId(new ContentAddress(ContentKind.Recipe, "example.base:gel")), "separate ID domains");
 
+var vanillaOverride = new ModContent(new ModManifest("override", "Override", version), new[]
+{
+    new ContentDefinition(ContentKind.Recipe, "alternate", "custom") { Replaces = "vanilla:base" }
+});
+var live = new ModContent(new ModManifest("live", "Live dependent", version, "override"), Array.Empty<ContentDefinition>());
+var plan = ContentRegistry.Plan(new[] { live, vanillaOverride }, new HashSet<string>(), version);
+Assert(plan.Ordered.Select(mod => mod.Manifest.Id).SequenceEqual(new[] { "override", "live" }),
+    "eligibility does not need a vanilla catalog");
+Assert(ContentRegistry.Preview(plan, trial => trial.Find(ContentKind.Recipe, "vanilla:base")?.Owner == "override"
+    ? null : "missing provisional alias").Count == 0, "title preview preserves a vanilla replacement alias");
+Assert(!ContentRegistry.Resolve(Array.Empty<RegisteredContent>(), plan).ActiveModIds.Any(),
+    "world resolution still requires the actual replacement target");
+result = ContentRegistry.Resolve(new[] { vanilla }, plan, validateGraph: trial =>
+    trial.Find(ContentKind.Recipe, 5)?.Owner == "override" ? "cycle through prior definition" : null);
+Assert(result.ActiveModIds.Count == 0 && result.Snapshot.Find(ContentKind.Recipe, 5) == vanilla &&
+    result.Diagnostics.Select(d => d.Code).SequenceEqual(new[] { "invalid-content", "dependency-invalid" }),
+    "invalid graph rolls back aliases and excludes dependents");
+live.Manifest.RequireVersion("override", version, new Version(0, 2, 0));
+Assert(Resolve(live, vanillaOverride).ActiveModIds.Count == 2, "minimum dependency version is inclusive");
+live.Manifest.RequireVersion("override", maximumExclusive: version);
+Assert(Resolve(live, vanillaOverride).Diagnostics.Single(d => d.ModId == "live").Code == "dependency-version",
+    "maximum dependency version is exclusive");
+vanillaOverride.Manifest.MinFrameworkVersion = new Version(9, 0);
+Assert(Resolve(live, vanillaOverride).Diagnostics.Select(d => d.Code)
+    .SequenceEqual(new[] { "framework-version", "dependency-unavailable" }), "incompatible dependency blocks live behavior");
+Assert(Resolve(first, first).Diagnostics.Single().Code == "duplicate-id", "ambiguous IDs are unavailable");
 Console.WriteLine("Framework registry scenarios passed.");
 
 static void Assert(bool condition, string scenario)

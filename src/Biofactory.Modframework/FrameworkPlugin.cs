@@ -17,18 +17,17 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     internal static readonly Version FrameworkVersion = Version.Parse(ModFramework.VersionString);
     internal static FrameworkPlugin Instance { get; private set; } = null!;
 
-    private readonly List<ModRegistration> mods = new();
+    private readonly ModCatalog catalog = new();
+    private ModLifecycle lifecycle = null!;
     private readonly List<ModDiagnostic> diagnostics = new();
-    private readonly HashSet<string> disabled = new(StringComparer.Ordinal);
-    private readonly HashSet<ModRegistration> activeBehavior = new();
-    private readonly List<(ModRegistration Mod, string Name, Action<bool> Activate)> activeOptionalBehavior = new();
-    private readonly HashSet<ModRegistration> liveBehavior = new();
+    private bool readyAnnounced;
+    internal string[] PendingSaveMods { get; set; } = Array.Empty<string>();
     private ConfigEntry<string> disabledConfig = null!;
     private Harmony? harmony;
     private int? worldScene;
 
     internal GameContent Game { get; } = new();
-    internal IReadOnlyList<ModRegistration> Mods => mods;
+    internal IReadOnlyList<ModRegistration> Mods => catalog.Mods;
     internal IReadOnlyList<ModDiagnostic> Diagnostics => diagnostics;
     internal ModsScreen Screen { get; private set; } = null!;
     internal bool InWorld => worldScene.HasValue;
@@ -59,82 +58,62 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
     private void Awake()
     {
         Instance = this;
+        lifecycle = new ModLifecycle(catalog, Game, Report);
         Screen = new ModsScreen(this);
         Tests = new ModTestRunner(this, Logger);
         disabledConfig = Config.Bind("Mods", "Disabled", "", "Comma-separated IDs of disabled mods.");
-        disabled.UnionWith(disabledConfig.Value.Split(',').Where(ContentKeys.IsPart));
+        catalog.Disabled.UnionWith(disabledConfig.Value.Split(',').Where(ContentKeys.IsPart));
         harmony = new Harmony(ModFramework.PluginId);
         harmony.PatchAll(typeof(FrameworkPlugin).Assembly);
         SceneManager.sceneUnloaded += SceneUnloaded;
         JsonPacks.Load(System.IO.Path.Combine(BepInEx.Paths.PluginPath, "BiofactoryModframework", "packs"), AddMod, Report);
     }
 
-    private void Start() => RefreshLiveBehavior();
+    private void Start() => lifecycle.RefreshLiveBehavior();
 
-    private void Update() => Tests.Tick();
+    private void Update()
+    {
+        if (!readyAnnounced && Game.Applied && ReadyWorld is { } world)
+        {
+            readyAnnounced = true;
+            ModFramework.NotifyWorldReady(world);
+        }
+        Tests.Tick();
+    }
 
-    internal void AddMod(ModRegistration mod) => mods.Add(mod);
+    internal void AddMod(ModRegistration mod) => catalog.Mods.Add(mod);
 
-    internal bool IsEnabled(string modId) => !disabled.Contains(modId);
+    internal bool IsEnabled(string modId) => !catalog.Disabled.Contains(modId);
 
-    internal bool IsActive(ModRegistration mod) => mod.LiveOnly
-        ? liveBehavior.Contains(mod)
-        : Game.Result?.ActiveModIds.Contains(mod.Manifest.Id) == true;
+    internal bool IsActive(ModRegistration mod) => lifecycle.IsActive(mod);
 
-    internal bool IsInstalled(string modId) => mods.Count(mod => mod.Manifest.Id == modId) == 1;
+    internal bool IsInstalled(string modId) => catalog.Mods.Count(mod => mod.Manifest.Id == modId) == 1;
 
-    internal IEnumerable<string> ActiveModIds => mods.Where(IsActive).Select(mod => mod.Manifest.Id);
+    internal IEnumerable<string> ActiveModIds => catalog.Mods.Where(IsActive).Select(mod => mod.Manifest.Id);
 
-    internal IEnumerable<PluginInfo> ExternalPlugins => Chainloader.PluginInfos.Values.Where(IsExternal);
+    internal IEnumerable<PluginInfo> ExternalPlugins => Chainloader.PluginInfos.Values.Where(plugin => plugin.Instance != null && IsExternal(plugin));
     internal IEnumerable<PluginInfo> InstalledExternalPlugins => BepInExPlugins.Installed.Where(IsExternal);
 
     private bool IsExternal(PluginInfo plugin)
     {
         var id = plugin.Metadata.GUID;
         return !string.Equals(id, ModFramework.PluginId, StringComparison.OrdinalIgnoreCase) &&
-            mods.All(mod => !string.Equals(mod.Manifest.Id, id, StringComparison.OrdinalIgnoreCase));
+            catalog.Mods.All(mod => !string.Equals(mod.Manifest.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     internal void SetEnabled(string modId, bool enabled)
     {
+        catalog.Failed.Remove(modId);
         if (enabled)
-            disabled.Remove(modId);
+            catalog.Disabled.Remove(modId);
         else
-            disabled.Add(modId);
-        disabledConfig.Value = string.Join(",", disabled.OrderBy(id => id, StringComparer.Ordinal));
-        RefreshLiveBehavior();
+            catalog.Disabled.Add(modId);
+        disabledConfig.Value = string.Join(",", catalog.Disabled.OrderBy(id => id, StringComparer.Ordinal));
+        lifecycle.RefreshLiveBehavior();
     }
 
-    private void RefreshLiveBehavior()
-    {
-        var unique = mods.GroupBy(mod => mod.Manifest.Id, StringComparer.Ordinal).Where(group => group.Count() == 1)
-            .Select(group => group.Single()).ToArray();
-        var result = ContentRegistry.Resolve(Array.Empty<RegisteredContent>(), unique.Select(mod => mod.Content),
-            disabled, FrameworkVersion);
-        var desired = new List<ModRegistration>();
-        var dependencies = new HashSet<string>(Game.Result?.ActiveModIds ?? Array.Empty<string>(), StringComparer.Ordinal);
-        foreach (var id in result.ActiveModIds)
-        {
-            var mod = unique.Single(candidate => candidate.Manifest.Id == id);
-            if (!mod.LiveOnly || mod.Manifest.Dependencies.Any(dependency => !dependencies.Contains(dependency)))
-                continue;
-            desired.Add(mod);
-            dependencies.Add(id);
-        }
-        foreach (var mod in liveBehavior.Except(desired).ToArray())
-        {
-            ChangeBehavior(mod, mod.ActivateLiveBehavior!, false);
-            liveBehavior.Remove(mod);
-        }
-        dependencies.ExceptWith(desired.Select(mod => mod.Manifest.Id));
-        foreach (var mod in desired)
-            if (mod.Manifest.Dependencies.All(dependencies.Contains) &&
-                (liveBehavior.Contains(mod) || ChangeBehavior(mod, mod.ActivateLiveBehavior!, true)))
-            {
-                liveBehavior.Add(mod);
-                dependencies.Add(mod.Manifest.Id);
-            }
-    }
+    internal IReadOnlyDictionary<string, string> AvailabilityIssues() =>
+        catalog.AvailabilityIssues(Game, ReadyWorld?.GetExistingSystemManaged<ItemToModuleSystem>());
 
     internal void BeginWorld(World world)
     {
@@ -145,104 +124,38 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
             world.GetExistingSystemManaged<ItemToModuleSystem>() is not { } moduleSystem)
         {
             Report(new ModDiagnostic(ModFramework.PluginId, DiagnosticSeverity.Error, "Game registries were unavailable when opening the world."));
+            CheckSaveActivation();
             return;
         }
 
-        var excluded = new HashSet<string>(disabled, StringComparer.Ordinal);
-        try
-        {
-            var definitions = mods.Select(mod => mod.Content).ToArray();
-            while (true)
-            {
-                Game.Apply(manager, tree, moduleSystem, definitions, excluded, FrameworkVersion, Report);
-                var failed = false;
-                foreach (var id in Game.Result!.ActiveModIds)
-                {
-                    var mod = mods.Single(entry => entry.Manifest.Id == id);
-                    if (mod.ActivateWorldBehavior == null)
-                        continue;
-                    if (ChangeBehavior(mod, mod.ActivateWorldBehavior, true))
-                        activeBehavior.Add(mod);
-                    else
-                    {
-                        excluded.Add(id);
-                        failed = true;
-                        break;
-                    }
-                }
-                if (!failed)
-                    break;
-                DeactivateWorldBehavior();
-            }
+        lifecycle.ApplyWorld(manager, tree, moduleSystem);
+        CheckSaveActivation();
+    }
 
-            foreach (var id in Game.Result!.ActiveModIds)
-            {
-                var mod = mods.Single(entry => entry.Manifest.Id == id);
-                foreach (var feature in mod.OptionalWorldBehaviors)
-                    if (ChangeBehavior(mod, feature.Value, true, feature.Key))
-                        activeOptionalBehavior.Add((mod, feature.Key, feature.Value));
-            }
-            RefreshLiveBehavior();
-        }
-        catch (Exception exception)
-        {
-            DeactivateWorldBehavior();
-            Game.Dispose();
-            Report(new ModDiagnostic(ModFramework.PluginId, DiagnosticSeverity.Error, $"Could not apply world content: {exception}"));
-        }
+    private void CheckSaveActivation()
+    {
+        var unavailable = PendingSaveMods.Except(ActiveModIds, StringComparer.Ordinal).ToArray();
+        PendingSaveMods = Array.Empty<string>();
+        if (unavailable.Length > 0)
+            Report(new ModDiagnostic(ModFramework.PluginId, DiagnosticSeverity.Warning,
+                $"Save requirements failed during world activation: {string.Join(", ", unavailable)}.", "save-activation"));
     }
 
     private void EndWorld()
     {
+        if (readyAnnounced)
+            ModFramework.NotifyWorldClosing();
+        readyAnnounced = false;
         Tests.Cancel("The world is changing.");
         Screen.Close();
-        DeactivateWorldBehavior();
-        Game.Dispose();
         worldScene = null;
-        RefreshLiveBehavior();
-    }
-
-    private void DeactivateWorldBehavior()
-    {
-        for (var index = activeOptionalBehavior.Count - 1; index >= 0; index--)
-        {
-            var feature = activeOptionalBehavior[index];
-            ChangeBehavior(feature.Mod, feature.Activate, false, feature.Name);
-        }
-        activeOptionalBehavior.Clear();
-        foreach (var mod in activeBehavior.Reverse().ToArray())
-            ChangeBehavior(mod, mod.ActivateWorldBehavior!, false);
-        activeBehavior.Clear();
-    }
-
-    private bool ChangeBehavior(ModRegistration mod, Action<bool> change, bool enabled, string? optionalName = null)
-    {
-        try
-        {
-            change(enabled);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            var subject = optionalName == null ? "mod behavior" : $"optional feature '{optionalName}'";
-            var severity = optionalName == null ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
-            Report(new ModDiagnostic(mod.Manifest.Id, severity,
-                $"Could not {(enabled ? "activate" : "deactivate")} {subject}: {exception}"));
-            if (enabled)
-            {
-                try { change(false); }
-                catch (Exception cleanup)
-                {
-                    Report(new ModDiagnostic(mod.Manifest.Id, severity, $"Activation cleanup for {subject} failed: {cleanup}"));
-                }
-            }
-            return false;
-        }
+        lifecycle.EndWorld();
     }
 
     internal void Report(ModDiagnostic diagnostic)
     {
-        if (diagnostics.Any(existing => existing.ModId == diagnostic.ModId && existing.Message == diagnostic.Message))
+        if (diagnostics.Any(existing => existing.ModId == diagnostic.ModId && existing.Code == diagnostic.Code &&
+            existing.Message == diagnostic.Message))
             return;
         diagnostics.Add(diagnostic);
         switch (diagnostic.Severity)
@@ -267,12 +180,11 @@ public sealed class FrameworkPlugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        if (readyAnnounced)
+            ModFramework.NotifyWorldClosing();
         Tests.Cancel("The game is closing.");
         SceneManager.sceneUnloaded -= SceneUnloaded;
-        DeactivateWorldBehavior();
-        Game.Dispose();
-        foreach (var mod in liveBehavior.Reverse().ToArray())
-            ChangeBehavior(mod, mod.ActivateLiveBehavior!, false);
+        lifecycle.EndWorld(shutdown: true);
         harmony?.UnpatchSelf();
     }
 }

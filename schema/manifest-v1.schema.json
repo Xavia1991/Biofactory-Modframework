@@ -30,6 +30,17 @@
     "maxFrameworkVersionExclusive": {
       "type": "string"
     },
+    "dependencyVersions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "min": { "type": "string" },
+          "maxExclusive": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
     "dependencies": {
       "type": "array",
       "items": {
